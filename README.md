@@ -1,6 +1,6 @@
 # Mineru Parse
 
-[![Zotero 7 | 8 | 9 | 10 | 11 beta](https://img.shields.io/badge/Zotero-7_|_8_|_9_|_10_|_11_beta-green?style=flat-square&logo=zotero&logoColor=CC2936)](https://www.zotero.org)
+[![Zotero 7 | 8 | 9 | 10 | 11](https://img.shields.io/badge/Zotero-7_|_8_|_9_|_10_|_11-green?style=flat-square&logo=zotero&logoColor=CC2936)](https://www.zotero.org)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg?style=flat-square)](https://www.gnu.org/licenses/agpl-3.0)
 [![Using Zotero Plugin Template](https://img.shields.io/badge/Using-Zotero%20Plugin%20Template-blue?style=flat-square&logo=github)](https://github.com/windingwind/zotero-plugin-template)
 
@@ -31,8 +31,8 @@ Mineru Parse is a lightweight Zotero plugin focused on MinerU cloud parsing and 
 
 ### Prerequisites
 
-1. **[Zotero 7, 8, 9, 10, or 11 beta](https://www.zotero.org/download/)**
-2. **[Better Notes](https://github.com/windingwind/zotero-better-notes)** plugin — required for Markdown-to-HTML conversion. Zotero 10 users should use Better Notes 3.2.6 or later. Zotero 11 additionally requires a Better Notes release that declares Zotero 11 support; Better Notes 3.3.3 currently declares support only through Zotero 10.
+1. **[Zotero 7, 8, 9, 10, or 11](https://www.zotero.org/download/)**
+2. **[Better Notes](https://github.com/windingwind/zotero-better-notes)** converts Markdown to HTML. For Zotero 10, use Better Notes 3.2.6 or later. For Zotero 11, install and enable a compatible version such as [Better Notes 3.4.0-beta.2](https://github.com/windingwind/zotero-better-notes/releases/tag/v3.4.0-beta.2). Version 3.3.6 does not support Zotero 11.
 3. **MinerU API Token** — register at [mineru.net](https://mineru.net) to obtain your token
 
 ### Installation
@@ -116,7 +116,8 @@ Import the latest PDF from a configured folder and automatically parse it.
 | **Enable Table**    | On              | Recognize tables                                                                      |
 | **Language**        | `ch`            | Document language (`ch` for Chinese, `en` for English, etc.)                          |
 | **Page Ranges**     | _(empty)_       | Parse specific pages only (e.g. `1-5,10`)                                             |
-| **Cache Directory** | _(system temp)_ | Custom directory for caching parsed results                                           |
+| **Cache Directory** | _(system temp)_ | Choose a cache folder, check or refresh storage usage, and clear the cache            |
+| **Cache Limit**     | `512` MB        | Older results are removed first. The current result is kept during import.            |
 | **Poll Interval**   | `3000` ms       | How often to check parsing status                                                     |
 | **Poll Timeout**    | `900000` ms     | Maximum wait time for parsing (15 minutes)                                            |
 | **Auto Parse**      | On              | Automatically parse PDF when new attachments are added                                |

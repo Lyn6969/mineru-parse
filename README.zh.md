@@ -21,8 +21,8 @@ Mineru Parse 是一个专注于 MinerU 云端解析与笔记写回的轻量级 Z
 
 ### 前置要求
 
-1. **[Zotero 7、8、9、10 或 11 beta](https://www.zotero.org/download/)**
-2. **[Better Notes](https://github.com/windingwind/zotero-better-notes)** 插件 — 用于 Markdown 转 HTML。Zotero 10 用户请使用 Better Notes 3.2.6 或更高版本；Zotero 11 还需要 Better Notes 发布声明支持 Zotero 11 的版本，当前 3.3.3 稳定版仅声明支持到 Zotero 10。
+1. **[Zotero 7、8、9、10 或 11](https://www.zotero.org/download/)**
+2. **[Better Notes](https://github.com/windingwind/zotero-better-notes)** 插件用于将 Markdown 转为 HTML。Zotero 10 用户请使用 Better Notes 3.2.6 或更高版本。Zotero 11 用户可安装并启用 [Better Notes 3.4.0-beta.2](https://github.com/windingwind/zotero-better-notes/releases/tag/v3.4.0-beta.2)，3.3.6 尚不支持 Zotero 11。
 3. **MinerU API Token** — 在 [mineru.net](https://mineru.net) 注册获取
 
 ### 安装方法
@@ -106,7 +106,8 @@ Mineru Parse 是一个专注于 MinerU 云端解析与笔记写回的轻量级 Z
 | **识别表格**   | 开启               | 识别表格                                              |
 | **语言**       | `ch`               | 文档语言（`ch` 中文、`en` 英文等）                    |
 | **页码范围**   | _（空）_           | 仅解析指定页码（如 `1-5,10`）                         |
-| **缓存目录**   | _（系统临时目录）_ | 自定义解析结果缓存路径                                |
+| **缓存目录**   | _（系统临时目录）_ | 设置缓存路径，查看占用、刷新统计或清空缓存            |
+| **缓存上限**   | `512` MB           | 自动清理较早的缓存，导入期间保留本次解析结果          |
 | **轮询间隔**   | `3000` 毫秒        | 查询解析状态的间隔时间                                |
 | **轮询超时**   | `900000` 毫秒      | 解析最长等待时间（15 分钟）                           |
 | **自动解析**   | 开启               | 当条目添加 PDF 附件时自动触发解析                     |
