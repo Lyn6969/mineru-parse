@@ -50,6 +50,22 @@
       <html:input type="text" id="mineru-parse-cache-dir" />
     </hbox>
     <hbox align="center">
+      <html:label data-l10n-id="pref-cache-summary" />
+      <html:span id="mineru-parse-cache-summary">0</html:span>
+      <button
+        id="mineru-parse-cache-refresh"
+        data-l10n-id="pref-cache-refresh"
+      />
+      <button id="mineru-parse-cache-clear" data-l10n-id="pref-cache-clear" />
+    </hbox>
+    <hbox align="center">
+      <html:label
+        for="mineru-parse-cache-max-mb"
+        data-l10n-id="pref-cache-max"
+      />
+      <html:input type="number" id="mineru-parse-cache-max-mb" min="64" />
+    </hbox>
+    <hbox align="center">
       <html:label
         for="mineru-parse-poll-interval"
         data-l10n-id="pref-poll-interval"

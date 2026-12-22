@@ -1,6 +1,13 @@
 import { assert } from "chai";
 import { config } from "../package.json";
-import { hasExistingParsedNote, parseItem } from "../src/modules/parse";
+import {
+  clearCache,
+  discardItemNote,
+  enforceCacheLimit,
+  getCacheSummary,
+  hasExistingParsedNote,
+  parseItem,
+} from "../src/modules/parse";
 import { prepareImageTasks } from "../src/modules/imageImporter";
 import { setPref } from "../src/utils/prefs";
 
@@ -158,8 +165,15 @@ describe("parse cache and note commit safety", function () {
     setPref("page_ranges", "");
     while (cleanupPaths.length) {
       const path = cleanupPaths.pop();
-      if (path) {
-        await IOUtils.remove(path, { recursive: true, ignoreAbsent: true });
+      if (path && path.startsWith(Zotero.getTempDirectory().path)) {
+        await IOUtils.remove(path, {
+          recursive: true,
+          ignoreAbsent: true,
+        }).catch((error) => {
+          Zotero.debug(
+            `[Mineru Parse] test cleanup failed for ${path}: ${error}`,
+          );
+        });
       }
     }
   });
@@ -206,6 +220,280 @@ describe("parse cache and note commit safety", function () {
     await writeCache(fixture, { options: DEFAULT_OPTIONS });
     await parseItem(fixture.item, fixture.attachment);
     assert.isTrue(hasExistingParsedNote(fixture.item));
+  });
+
+  it("removes temporary note and images when the import fails", async function () {
+    const fixture = await createFixture();
+    const cacheDir = PathUtils.join(
+      fixture.cacheBase,
+      `MineruParse-${fixture.item.key}-images`,
+    );
+    await IOUtils.makeDirectory(cacheDir, {
+      createAncestors: true,
+      ignoreExisting: true,
+    });
+    await IOUtils.makeDirectory(PathUtils.join(cacheDir, "images"), {
+      createAncestors: true,
+      ignoreExisting: true,
+    });
+    await IOUtils.write(
+      PathUtils.join(cacheDir, "images", "figure.png"),
+      new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]),
+    );
+    const mdPath = PathUtils.join(cacheDir, "full.md");
+    await IOUtils.write(
+      mdPath,
+      new TextEncoder().encode("# Title\n\n![fig](images/figure.png)\n"),
+    );
+    const storedPath = await fixture.attachment.getFilePathAsync();
+    const stat = await IOUtils.stat(storedPath!);
+    await IOUtils.writeJSON(PathUtils.join(cacheDir, "cache-info.json"), {
+      itemKey: fixture.item.key,
+      attachmentKey: fixture.attachment.key,
+      attachmentSize: stat.size,
+      attachmentMtime: stat.lastModified,
+      options: DEFAULT_OPTIONS,
+      mdPath,
+      createdAt: Date.now(),
+    });
+    let saveAttempted = false;
+    installBetterNotes(async (md) => `<p>${md}</p>`);
+    const originalSetNote = Zotero.Item.prototype.setNote;
+    Zotero.Item.prototype.setNote = function (_note: string) {
+      saveAttempted = true;
+      throw new Error("save failed");
+    };
+
+    try {
+      await parseItem(fixture.item, fixture.attachment);
+    } catch {
+      // Expected save failure.
+    } finally {
+      Zotero.Item.prototype.setNote = originalSetNote;
+    }
+
+    assert.isTrue(saveAttempted);
+    assert.isFalse(hasExistingParsedNote(fixture.item));
+    const notes = fixture.item
+      .getNotes()
+      .map((id) => Zotero.Items.get(id))
+      .filter((note): note is Zotero.Item => Boolean(note?.isNote()));
+    assert.lengthOf(notes, 0);
+    assert.lengthOf(fixture.item.getAttachments(), 1);
+  });
+
+  it("removes temporary note when parsing is cancelled before save", async function () {
+    const fixture = await createFixture();
+    const cacheDir = PathUtils.join(
+      fixture.cacheBase,
+      `MineruParse-${fixture.item.key}-cancel`,
+    );
+    await IOUtils.makeDirectory(cacheDir, {
+      createAncestors: true,
+      ignoreExisting: true,
+    });
+    const mdPath = PathUtils.join(cacheDir, "full.md");
+    await IOUtils.write(
+      mdPath,
+      new TextEncoder().encode("# Cancelled title\n"),
+    );
+    const storedPath = await fixture.attachment.getFilePathAsync();
+    const stat = await IOUtils.stat(storedPath!);
+    await IOUtils.writeJSON(PathUtils.join(cacheDir, "cache-info.json"), {
+      itemKey: fixture.item.key,
+      attachmentKey: fixture.attachment.key,
+      attachmentSize: stat.size,
+      attachmentMtime: stat.lastModified,
+      options: DEFAULT_OPTIONS,
+      mdPath,
+      createdAt: Date.now(),
+    });
+
+    let cancelled = false;
+    installBetterNotes(async (md) => {
+      cancelled = true;
+      return `<p>${md}</p>`;
+    });
+
+    try {
+      await parseItem(
+        fixture.item,
+        fixture.attachment,
+        {},
+        {
+          shouldCancel: () => cancelled,
+        },
+      );
+    } catch {
+      // Expected cancellation after Markdown conversion.
+    }
+
+    assert.isTrue(cancelled);
+    assert.isFalse(hasExistingParsedNote(fixture.item));
+    assert.lengthOf(fixture.item.getNotes(), 0);
+  });
+
+  it("reports and clears only MinerU cache directories", async function () {
+    const cacheBase = PathUtils.join(
+      Zotero.getTempDirectory().path,
+      `mineru-cache-test-${Date.now()}-${Math.random()}`,
+    );
+    cleanupPaths.push(cacheBase);
+    await IOUtils.makeDirectory(cacheBase, {
+      createAncestors: true,
+      ignoreExisting: true,
+    });
+    setPref("cache_dir", cacheBase);
+
+    const mineruDir = PathUtils.join(cacheBase, "MineruParse-entry");
+    const unrelated = PathUtils.join(cacheBase, "unrelated");
+    await IOUtils.makeDirectory(PathUtils.join(mineruDir, "images"), {
+      createAncestors: true,
+      ignoreExisting: true,
+    });
+    const mdPath = PathUtils.join(mineruDir, "images", "figure.png");
+    await IOUtils.write(mdPath, new Uint8Array([1, 2, 3, 4]));
+    await IOUtils.writeJSON(PathUtils.join(mineruDir, "cache-info.json"), {
+      itemKey: "test",
+      attachmentKey: "test",
+      mdPath,
+      createdAt: Date.now(),
+    });
+    const lookalike = PathUtils.join(cacheBase, "MineruParse-manual");
+    await IOUtils.makeDirectory(lookalike, {
+      createAncestors: true,
+      ignoreExisting: true,
+    });
+    await IOUtils.write(
+      PathUtils.join(lookalike, "keep.txt"),
+      new TextEncoder().encode("keep"),
+    );
+    await IOUtils.makeDirectory(unrelated, {
+      createAncestors: true,
+      ignoreExisting: true,
+    });
+    await IOUtils.write(
+      PathUtils.join(unrelated, "keep.txt"),
+      new TextEncoder().encode("keep"),
+    );
+
+    const before = await getCacheSummary();
+    assert.equal(before.entries, 1);
+    assert.isAtLeast(before.bytes, 4);
+
+    await clearCache();
+    assert.isTrue(await IOUtils.exists(unrelated));
+    assert.isTrue(await IOUtils.exists(lookalike));
+    assert.isFalse(await IOUtils.exists(mineruDir));
+    assert.equal((await getCacheSummary()).entries, 0);
+  });
+
+  it("evicts old cache entries when the size limit is exceeded", async function () {
+    const cacheBase = PathUtils.join(
+      Zotero.getTempDirectory().path,
+      `mineru-cache-limit-${Date.now()}-${Math.random()}`,
+    );
+    cleanupPaths.push(cacheBase);
+    await IOUtils.makeDirectory(cacheBase, {
+      createAncestors: true,
+      ignoreExisting: true,
+    });
+    setPref("cache_dir", cacheBase);
+    setPref("cache_max_mb", 1);
+
+    const oldDir = PathUtils.join(cacheBase, "MineruParse-old");
+    const newDir = PathUtils.join(cacheBase, "MineruParse-new");
+    for (const [dir, createdAt] of [
+      [oldDir, Date.now() - 60_000],
+      [newDir, Date.now()],
+    ] as const) {
+      await IOUtils.makeDirectory(dir, {
+        createAncestors: true,
+        ignoreExisting: true,
+      });
+      const mdPath = PathUtils.join(dir, "full.md");
+      await IOUtils.write(mdPath, new Uint8Array(600 * 1024));
+      await IOUtils.writeJSON(PathUtils.join(dir, "cache-info.json"), {
+        itemKey: "test",
+        attachmentKey: "test",
+        mdPath,
+        createdAt,
+      });
+    }
+
+    await enforceCacheLimit();
+    assert.isFalse(await IOUtils.exists(oldDir));
+    assert.isTrue(await IOUtils.exists(newDir));
+
+    const currentDir = PathUtils.join(cacheBase, "MineruParse-current");
+    await IOUtils.makeDirectory(currentDir, {
+      createAncestors: true,
+      ignoreExisting: true,
+    });
+    const currentMd = PathUtils.join(currentDir, "full.md");
+    await IOUtils.write(currentMd, new Uint8Array(900 * 1024));
+    await IOUtils.writeJSON(PathUtils.join(currentDir, "cache-info.json"), {
+      itemKey: "current",
+      attachmentKey: "current",
+      mdPath: currentMd,
+      createdAt: Date.now() + 60_000,
+    });
+    await enforceCacheLimit(currentDir);
+    assert.isTrue(await IOUtils.exists(currentDir));
+    assert.isFalse(await IOUtils.exists(newDir));
+    assert.isBelow((await getCacheSummary()).bytes, 1024 * 1024);
+  });
+
+  it("preserves user images when discarding a temporary note", async function () {
+    const fixture = await createFixture();
+    const note = new Zotero.Item("note");
+    note.libraryID = fixture.item.libraryID;
+    note.parentID = fixture.item.id;
+    await note.saveTx();
+    const userImage = await Zotero.Attachments.importEmbeddedImage({
+      blob: new Blob([new Uint8Array([1, 2, 3])], { type: "image/png" }),
+      parentItemID: note.id,
+    });
+    assert.isOk(userImage);
+
+    const noteID = note.id;
+    await discardItemNote(note, []);
+
+    assert.isOk(Zotero.Items.get(noteID), "temporary note should remain");
+    assert.isOk(
+      Zotero.Items.get(userImage.id),
+      "user image should be preserved",
+    );
+  });
+
+  it("does not propagate cleanup failures when user images remain", async function () {
+    const fixture = await createFixture();
+    const note = new Zotero.Item("note");
+    note.libraryID = fixture.item.libraryID;
+    note.parentID = fixture.item.id;
+    await note.saveTx();
+    const userImage = await Zotero.Attachments.importEmbeddedImage({
+      blob: new Blob([new Uint8Array([1, 2, 3])], { type: "image/png" }),
+      parentItemID: note.id,
+    });
+    const noteID = note.id;
+    const originalSetNote = Zotero.Item.prototype.setNote;
+    Zotero.Item.prototype.setNote = function (_note: string) {
+      throw new Error("note cleanup failed");
+    };
+
+    let cleanupError: unknown;
+    try {
+      await discardItemNote(note, []);
+    } catch (error) {
+      cleanupError = error;
+    } finally {
+      Zotero.Item.prototype.setNote = originalSetNote;
+    }
+
+    assert.isUndefined(cleanupError, "cleanup failure should not escape");
+    assert.isOk(Zotero.Items.get(noteID), "temporary note should remain");
+    assert.isOk(Zotero.Items.get(userImage.id), "user image should remain");
   });
 
   describe("image path containment", function () {

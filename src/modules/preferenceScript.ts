@@ -1,4 +1,5 @@
 import { getPref, setPref } from "../utils/prefs";
+import { clearCache, getCacheSummary } from "./parse";
 import { KeyModifier } from "zotero-plugin-toolkit";
 
 export async function registerPrefsScripts(_window: Window) {
@@ -9,6 +10,7 @@ export async function registerPrefsScripts(_window: Window) {
   }
   bindPrefEvents();
   bindShortcutInput();
+  bindCacheControls();
 }
 
 type PrefBinding = {
@@ -42,6 +44,12 @@ const PREF_BINDINGS: PrefBinding[] = [
   },
   { id: "mineru-parse-page-ranges", key: "page_ranges", type: "text" },
   { id: "mineru-parse-cache-dir", key: "cache_dir", type: "text" },
+  {
+    id: "mineru-parse-cache-max-mb",
+    key: "cache_max_mb",
+    type: "number",
+    defaultValue: 512,
+  },
   {
     id: "mineru-parse-poll-interval",
     key: "poll_interval_ms",
@@ -154,4 +162,46 @@ function bindShortcutInput() {
       input.value = "";
     });
   }
+}
+
+function bindCacheControls() {
+  const win = addon.data.prefs?.window;
+  const doc = win?.document;
+  if (!doc) return;
+
+  const summary = doc.getElementById("mineru-parse-cache-summary");
+  const refresh = doc.getElementById(
+    "mineru-parse-cache-refresh",
+  ) as HTMLButtonElement | null;
+  const clear = doc.getElementById(
+    "mineru-parse-cache-clear",
+  ) as HTMLButtonElement | null;
+  if (!summary || !refresh || !clear) return;
+
+  const formatBytes = (bytes: number): string => {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  };
+  const render = async () => {
+    const { entries, bytes } = await getCacheSummary();
+    summary.textContent = `${entries} · ${formatBytes(bytes)}`;
+  };
+
+  refresh.addEventListener("command", () => {
+    void render();
+  });
+  clear.addEventListener("command", () => {
+    if (!win.confirm(getCacheClearConfirmText())) return;
+    void clearCache().then(render);
+  });
+  void render();
+}
+
+function getCacheClearConfirmText(): string {
+  return String(Zotero.locale || "")
+    .toLowerCase()
+    .startsWith("zh")
+    ? "确定清空所有 MinerU 解析缓存吗？已生成的笔记不会删除。"
+    : "Clear all MinerU parse caches? Existing notes will not be deleted.";
 }

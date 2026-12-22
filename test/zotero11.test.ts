@@ -158,6 +158,10 @@ describe("Zotero 11 compatibility", function () {
       ),
     );
     for (const id of [
+      "mineru-parse-cache-summary",
+      "mineru-parse-cache-refresh",
+      "mineru-parse-cache-clear",
+      "mineru-parse-cache-max-mb",
       "mineru-parse-token",
       "mineru-parse-auto-parse",
       "mineru-parse-model-version",

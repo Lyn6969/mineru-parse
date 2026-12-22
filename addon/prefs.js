@@ -7,6 +7,7 @@ pref("__prefsPrefix__.enable_table", true);
 pref("__prefsPrefix__.language", "ch");
 pref("__prefsPrefix__.page_ranges", "");
 pref("__prefsPrefix__.cache_dir", "");
+pref("__prefsPrefix__.cache_max_mb", 512);
 pref("__prefsPrefix__.poll_interval_ms", 3000);
 pref("__prefsPrefix__.poll_timeout_ms", 900000);
 pref("__prefsPrefix__.batch_parse_concurrency", 2);

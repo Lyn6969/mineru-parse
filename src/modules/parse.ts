@@ -117,6 +117,7 @@ type ImportOptions = {
   progressStart?: number;
   progressEnd?: number;
   shouldCancel?: () => boolean;
+  createdAttachmentIDs?: number[];
 };
 
 function throwIfCancelled(shouldCancel?: () => boolean) {
@@ -234,18 +235,14 @@ export async function parseItem(
     callbacks?.onProgress?.(70);
     throwIfCancelled(callbacks?.shouldCancel);
     const progress = callbacksToProgressLine(callbacks, "importing");
-    const noteItem = await createItemNote(item);
-    const importResult = await importMarkdownToNote(
-      betterNotes,
-      noteItem,
-      cacheHit,
-      {
-        progress,
-        progressStart: 70,
-        progressEnd: 99,
-        shouldCancel: callbacks?.shouldCancel,
-      },
-    );
+    const createdAttachmentIDs: number[] = [];
+    const importResult = await importIntoNewNote(betterNotes, item, cacheHit, {
+      progress,
+      progressStart: 70,
+      progressEnd: 99,
+      shouldCancel: callbacks?.shouldCancel,
+      createdAttachmentIDs,
+    });
     callbacks?.onStatusChange?.("done", getImportStatusText(importResult));
     callbacks?.onProgress?.(100);
     return;
@@ -302,37 +299,48 @@ export async function parseItem(
   const zipBuffer = await downloadFile(fullZipUrl);
   throwIfCancelled(callbacks?.shouldCancel);
   const outputDir = await createTempDir(dataId);
-  const mdPath = await extractMarkdown(zipBuffer, outputDir);
-  await writeCacheMetadata(outputDir, {
-    itemKey: item.key,
-    attachmentKey: pdfAttachment.key,
-    attachmentSize: Number.isFinite(fileSize) ? fileSize : undefined,
-    attachmentMtime: fileStat.lastModified,
-    options: getContentOptions(prefs),
-    mdPath,
-    createdAt: Date.now(),
-    dataId,
-  });
+  let extracted = false;
+  try {
+    const mdPath = await extractMarkdown(zipBuffer, outputDir);
+    extracted = true;
+    await writeCacheMetadata(outputDir, {
+      itemKey: item.key,
+      attachmentKey: pdfAttachment.key,
+      attachmentSize: Number.isFinite(fileSize) ? fileSize : undefined,
+      attachmentMtime: fileStat.lastModified,
+      options: getContentOptions(prefs),
+      mdPath,
+      createdAt: Date.now(),
+      dataId,
+    });
+    await enforceCacheLimit(outputDir);
 
-  callbacks?.onStatusChange?.("importing", getString("status-importing"));
-  callbacks?.onProgress?.(85);
-  throwIfCancelled(callbacks?.shouldCancel);
-  const importProgress = callbacksToProgressLine(callbacks, "importing");
-  const noteItem = await createItemNote(item);
-  const importResult = await importMarkdownToNote(
-    betterNotes,
-    noteItem,
-    mdPath,
-    {
+    callbacks?.onStatusChange?.("importing", getString("status-importing"));
+    callbacks?.onProgress?.(85);
+    throwIfCancelled(callbacks?.shouldCancel);
+    const importProgress = callbacksToProgressLine(callbacks, "importing");
+    const createdAttachmentIDs: number[] = [];
+    const importResult = await importIntoNewNote(betterNotes, item, mdPath, {
       progress: importProgress,
       progressStart: 85,
       progressEnd: 99,
       shouldCancel: callbacks?.shouldCancel,
-    },
-  );
+      createdAttachmentIDs,
+    });
 
-  callbacks?.onStatusChange?.("done", getImportStatusText(importResult));
-  callbacks?.onProgress?.(100);
+    callbacks?.onStatusChange?.("done", getImportStatusText(importResult));
+    callbacks?.onProgress?.(100);
+  } catch (error) {
+    if (!extracted) {
+      await IOUtils.remove(outputDir, {
+        recursive: true,
+        ignoreAbsent: true,
+      }).catch(() => {
+        // Best-effort cleanup of an incomplete extraction.
+      });
+    }
+    throw error;
+  }
 }
 
 function getSelectedItem(): Zotero.Item | null {
@@ -399,6 +407,56 @@ async function createItemNote(parentItem: Zotero.Item) {
   noteItem.parentID = parentItem.id;
   await noteItem.saveTx();
   return noteItem;
+}
+
+export async function discardItemNote(
+  noteItem: Zotero.Item,
+  attachmentIDs: number[],
+): Promise<void> {
+  const ours = new Set(attachmentIDs);
+  for (const attachmentID of attachmentIDs) {
+    const attachment = Zotero.Items.get(attachmentID);
+    if (!attachment) continue;
+    await attachment.eraseTx().catch((error) => {
+      Zotero.debug(
+        `[Mineru Parse] Failed to discard image attachment: ${error}`,
+      );
+    });
+  }
+  if (!noteItem.id) return;
+
+  const foreignAttachments = noteItem
+    .getAttachments()
+    .filter((attachmentID) => !ours.has(attachmentID));
+  if (foreignAttachments.length) {
+    // Never delete a note that holds attachments we didn't create.
+    try {
+      noteItem.setNote("");
+      await noteItem.saveTx();
+    } catch (error) {
+      Zotero.debug(`[Mineru Parse] Failed to clear temporary note: ${error}`);
+    }
+    return;
+  }
+
+  await noteItem.eraseTx().catch((error) => {
+    Zotero.debug(`[Mineru Parse] Failed to discard temporary note: ${error}`);
+  });
+}
+
+async function importIntoNewNote(
+  betterNotes: any,
+  parentItem: Zotero.Item,
+  mdPath: string,
+  options: ImportOptions,
+): Promise<ImportResult> {
+  const noteItem = await createItemNote(parentItem);
+  try {
+    return await importMarkdownToNote(betterNotes, noteItem, mdPath, options);
+  } catch (error) {
+    await discardItemNote(noteItem, options.createdAttachmentIDs || []);
+    throw error;
+  }
 }
 
 async function importMarkdownToNote(
@@ -517,6 +575,7 @@ async function importMarkdownToNote(
     logTiming(
       `batch-import (${batchResult.successCount}/${batchResult.totalCount})`,
     );
+    options.createdAttachmentIDs?.push(...batchResult.attachmentIDs);
     throwIfCancelled(options.shouldCancel);
 
     // 阶段 5：替换 HTML 中的图片路径为附件引用
@@ -1050,6 +1109,113 @@ async function writeCacheMetadata(dir: string, meta: CacheMetadata) {
     await IOUtils.writeJSON(metaPath, meta);
   } catch (error) {
     Zotero.debug(`[Mineru Parse] Write cache metadata failed: ${error}`);
+  }
+}
+
+export type CacheSummary = {
+  entries: number;
+  bytes: number;
+};
+
+type CacheEntry = {
+  path: string;
+  size: number;
+  created: number;
+};
+
+async function listCacheEntries(): Promise<CacheEntry[]> {
+  const baseDir = await getCacheBaseDir();
+  if (!(await IOUtils.exists(baseDir))) return [];
+
+  const entries: CacheEntry[] = [];
+  const children = await IOUtils.getChildren(baseDir).catch(() => []);
+  for (const child of children) {
+    if (!PathUtils.filename(child).startsWith(`${config.addonRef}-`)) continue;
+    const stat = await IOUtils.stat(child).catch(() => null);
+    if (!stat || stat.type !== "directory") continue;
+    const meta = await readCacheMetadata(child);
+    if (!meta) continue;
+    entries.push({
+      path: child,
+      size: await directorySize(child),
+      created: meta.createdAt || stat.lastModified || 0,
+    });
+  }
+  return entries;
+}
+
+function summarizeCache(entries: CacheEntry[]): CacheSummary {
+  return {
+    entries: entries.length,
+    bytes: entries.reduce((sum, entry) => sum + entry.size, 0),
+  };
+}
+
+export async function getCacheSummary(): Promise<CacheSummary> {
+  return summarizeCache(await listCacheEntries());
+}
+
+export async function clearCache(): Promise<CacheSummary> {
+  const entries = await listCacheEntries();
+  const summary = summarizeCache(entries);
+  for (const entry of entries) {
+    await IOUtils.remove(entry.path, {
+      recursive: true,
+      ignoreAbsent: true,
+    }).catch((error) => {
+      Zotero.debug(
+        `[Mineru Parse] Failed to clear cache ${entry.path}: ${error}`,
+      );
+    });
+  }
+  return summary;
+}
+
+async function directorySize(dir: string): Promise<number> {
+  let bytes = 0;
+  const queue = [dir];
+  while (queue.length) {
+    const current = queue.pop();
+    if (!current) continue;
+    const children = await IOUtils.getChildren(current).catch(() => []);
+    for (const child of children) {
+      const stat = await IOUtils.stat(child).catch(() => null);
+      if (!stat) continue;
+      if (stat.type === "directory") {
+        queue.push(child);
+      } else if (typeof stat.size === "number") {
+        bytes += stat.size;
+      }
+    }
+  }
+  return bytes;
+}
+
+export async function enforceCacheLimit(protectedDir?: string): Promise<void> {
+  const limitMB = Number(getPref("cache_max_mb") || 512);
+  const limitBytes =
+    Number.isFinite(limitMB) && limitMB > 0
+      ? limitMB * 1024 * 1024
+      : 512 * 1024 * 1024;
+  const allEntries = await listCacheEntries();
+  let total = allEntries.reduce((sum, entry) => sum + entry.size, 0);
+  if (total <= limitBytes) return;
+
+  const entries = allEntries.filter((entry) => entry.path !== protectedDir);
+  entries.sort((a, b) => a.created - b.created);
+  for (const entry of entries) {
+    if (total <= limitBytes) break;
+    try {
+      await IOUtils.remove(entry.path, {
+        recursive: true,
+        ignoreAbsent: true,
+      });
+      total -= entry.size;
+    } catch (error) {
+      Zotero.debug(
+        `[Mineru Parse] Failed to evict cache ${entry.path}: ${error}`,
+      );
+    }
   }
 }
 

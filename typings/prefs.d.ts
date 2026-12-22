@@ -16,6 +16,7 @@ declare namespace _ZoteroTypes {
       "language": string;
       "page_ranges": string;
       "cache_dir": string;
+      "cache_max_mb": number;
       "poll_interval_ms": number;
       "poll_timeout_ms": number;
       "batch_parse_concurrency": number;

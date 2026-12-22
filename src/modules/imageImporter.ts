@@ -23,6 +23,7 @@ export type ImageImportResult = {
   totalCount: number;
   successCount: number;
   totalTime: number;
+  attachmentIDs: number[];
 };
 
 // 导入选项
@@ -176,6 +177,7 @@ async function createAttachments(
   noteItem: Zotero.Item,
   tasks: ImageTask[],
   onProgress?: (done: number, total: number) => void,
+  attachmentIDs?: number[],
 ): Promise<Map<string, string>> {
   const srcToKey = new Map<string, string>();
   const validTasks = tasks.filter((t) => t.data && t.data.length > 0);
@@ -201,6 +203,7 @@ async function createAttachments(
         },
       });
       srcToKey.set(task.src, attachment.key);
+      attachmentIDs?.push(attachment.id);
     } catch (error) {
       Zotero.debug(
         `[Mineru Parse] Failed to create attachment: ${task.src}: ${error}`,
@@ -256,6 +259,7 @@ export async function batchImportImages(
     totalCount: tasks.length,
     successCount: 0,
     totalTime: 0,
+    attachmentIDs: [],
   };
 
   if (tasks.length === 0) {
@@ -278,9 +282,14 @@ export async function batchImportImages(
 
   // 阶段 2：逐个创建附件（不包事务，与 BN 兼容）
   onProgress?.(0, tasks.length, "importing");
-  const srcToKey = await createAttachments(noteItem, tasks, (done, total) => {
-    onProgress?.(done, total, "importing");
-  });
+  const srcToKey = await createAttachments(
+    noteItem,
+    tasks,
+    (done, total) => {
+      onProgress?.(done, total, "importing");
+    },
+    result.attachmentIDs,
+  );
 
   // 统计
   result.srcToKey = srcToKey;
